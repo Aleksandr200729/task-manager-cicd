@@ -49,3 +49,5 @@ git push -u origin main
 Variant 6: concurrency verification.
 
 Concurrency verification: first update.
+
+Concurrency verification: second update.
