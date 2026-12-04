@@ -45,3 +45,5 @@ git push -u origin main
 ## 5. Доказательства
 
 Сохранить реальные скриншоты: локальное mvn clean verify, список отчётов и JaCoCo; REST smoke test; Jenkins Nodes, SCM, Stage View, Console Output, Test Result, Artifacts, отрицательный запуск, восстановление, Poll SCM; GitHub Actions push/ручной запуск, журнал verify, оба артефакта, PR concurrency (cancelled и success), отрицательный тест и восстановление; запуск скачанного JAR. Фактические количества тестов, покрытие, SHA и время брать из журналов, не из ожидаемых значений. Сравнить Jenkins и GitHub Actions на одном commit.
+
+Variant 6: concurrency verification.
