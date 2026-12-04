@@ -1,0 +1,113 @@
+name: Java Application CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_docker:
+        description: Run optional Docker build and smoke test
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Variant 6: each PR has its own group, isolated from push/manual runs.
+concurrency:
+  group: java-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, unit and integration tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Show toolchain and concurrency group
+        shell: pwsh
+        env:
+          CI_GROUP: java-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+        run: |
+          java -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mvn -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD
+          Write-Host "Concurrency group: $env:CI_GROUP"
+      - name: Build and verify
+        shell: pwsh
+        run: mvn -B -ntp clean verify
+      - name: Generate Surefire HTML report
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'target/surefire-reports') {
+            mvn -B -ntp surefire-report:report-only
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Generate JaCoCo HTML report
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'target/jacoco.exec') {
+            mvn -B -ntp jacoco:report
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-windows
+          path: |
+            target/surefire-reports/**
+            target/failsafe-reports/**
+            target/site/**
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload executable JAR
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-manager-jar
+          path: target/task-manager-cicd-1.0.0.jar
+          if-no-files-found: error
+          retention-days: 7
+  docker-build-smoke-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_docker }}
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build Docker image
+        run: docker build -t task-manager-cicd:ci .
+      - name: Run HTTP smoke test
+        shell: bash
+        run: |
+          docker run -d --name task-manager-ci -p 127.0.0.1:8080:8080 task-manager-cicd:ci
+          trap 'docker logs task-manager-ci; docker rm -f task-manager-ci' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:8080/api/tasks > /tmp/tasks.json; then
+              python3 -c 'import json; assert isinstance(json.load(open("/tmp/tasks.json")), list)'
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
